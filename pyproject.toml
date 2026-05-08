@@ -1,0 +1,14 @@
+[project]
+name = "browserless-agno-examples"
+version = "0.1.0"
+description = "Agno (Python) examples for the Browserless MCP server"
+requires-python = ">=3.10"
+dependencies = [
+    "agno>=2.6",
+    "anthropic",
+    "mcp",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
