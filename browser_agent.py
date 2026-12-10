@@ -56,7 +56,7 @@ async def main() -> None:
         if "Example Domain" not in result.content[0].text:
             raise SystemExit("Session state was not preserved between calls")
 
-        # --- full agent loop with all 10 tools ---
+        # --- full agent loop with every Browserless tool ---
         agent = Agent(
             model=Claude(id="claude-sonnet-4-6"),
             tools=[mcp_tools],
