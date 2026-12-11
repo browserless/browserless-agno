@@ -6,12 +6,16 @@ Part of **[Browserless](https://www.browserless.io/?utm_source=github&utm_medium
 
 [Get a free API key](https://www.browserless.io/signup/email?plan=free&utm_source=github&utm_medium=referral&utm_campaign=browserless-agno&utm_content=cta-api-key) · [Docs](https://docs.browserless.io/mcp/browserless-mcp-server/setup?utm_source=github&utm_medium=referral&utm_campaign=browserless-agno&utm_content=cta-docs) · [Quickstart](#setup)
 
-The hosted endpoint at `https://mcp.browserless.io/mcp` exposes its tools over one connection. Browser sessions are pinned by `Mcp-Session-Id`, so multi-turn `browserless_agent` flows preserve browser state across calls **without any extra configuration on the Agno side** — Agno's `MCPTools` is an async context manager that owns one MCP `ClientSession` for the lifetime of the `async with` block.
+The hosted endpoint at `https://mcp.browserless.io/mcp` exposes one stateful browser tool, `browserless_agent`, alongside stateless REST and account tools. Agno's `MCPTools` is an async context manager that owns one MCP `ClientSession` for the lifetime of the `async with` block.
 
-| | Stateless tools | Stateful tools |
+`browserless_agent` sessions are **one-shot by default** (MCP server v1.33.0+): the browser closes after each call. For a multi-step flow, set `keepSessionAlive: true` on the **first** call, pass the returned `sessionId` on every later call, and close the browser when you're done. See [session lifetime](https://docs.browserless.io/mcp/browser-agent?utm_source=github&utm_medium=referral&utm_campaign=browserless-agno&utm_content=session-lifetime#session-lifetime).
+
+| | Stateless tools | Stateful tool |
 |---|---|---|
-| | `smartscraper`, `search`, `map`, `crawl`, `export`, `performance`, `function` | `agent`, `skill` |
-| Use case | Single-shot scraping, research, data extraction | Multi-turn browser automation, multi-step browser flows with persistent browser state |
+| | `smartscraper`, `search`, `map`, `crawl`, `export`, `performance`, `function`, `skill` | `agent` |
+| Use case | Single-shot scraping, research, data extraction | Multi-step browser flows that keep one browser across calls (`keepSessionAlive` + `sessionId`) |
+
+The server also exposes read-only account tools (`account`, `usage`, `logs`, `sessions`, `profiles`). The full list is in the [MCP server docs](https://docs.browserless.io/mcp/browserless-mcp-server/setup?utm_source=github&utm_medium=referral&utm_campaign=browserless-agno&utm_content=tools#tools).
 
 ## Setup
 
@@ -29,7 +33,7 @@ Get a Browserless token: [sign up for free](https://www.browserless.io/signup/em
 |---|---|---|
 | `quickstart.py` | Connect, list tools, call `browserless_smartscraper` directly, run an Agno `Agent` with stateless tools | 1 (stateless) |
 | `research_agent.py` | Multi-step search → scrape → summarize using stateless tools | 1 (stateless) |
-| `browser_agent.py` | Multi-turn `browserless_agent`: navigate → snapshot → click → re-snapshot → extract | 2 (stateful) |
+| `browser_agent.py` | Multi-turn `browserless_agent` with `keepSessionAlive` + `sessionId`: navigate → snapshot → click → re-snapshot → extract | 2 (stateful) |
 
 ## Run
 
@@ -67,7 +71,7 @@ asyncio.run(main())
 
 ## Why no `_run_session()` workaround?
 
-Unlike Python's `langchain-mcp-adapters` and `llama-index-tools-mcp` (both of which open a fresh MCP `ClientSession` per `tool.invoke()` call by default), Agno's `MCPTools` keeps one session alive for the whole `async with` block. State is preserved automatically as long as the agent loop runs inside that block. See sister cookbooks for the Python frameworks that need workarounds: [`browserless/browserless-langchain`](https://github.com/browserless/browserless-langchain), [`browserless/browserless-llamaindex`](https://github.com/browserless/browserless-llamaindex). Mastra ([`browserless/mastra-cookbook`](https://github.com/browserless/mastra-cookbook)) is the TypeScript equivalent of this convenience.
+Python's `langchain-mcp-adapters` and `llama-index-tools-mcp` open a fresh MCP `ClientSession` per `tool.invoke()` call by default. Agno's `MCPTools` keeps one session open for the whole `async with` block, so you don't need a wrapper to hold the MCP connection. Browser state is a separate thing: `browserless_agent` keeps a browser between calls only when the first call sets `keepSessionAlive: true` and later calls pass the returned `sessionId`. See sister cookbooks for the Python frameworks that need a session wrapper: [`browserless/browserless-langchain`](https://github.com/browserless/browserless-langchain), [`browserless/browserless-llamaindex`](https://github.com/browserless/browserless-llamaindex). Mastra ([`browserless/mastra-cookbook`](https://github.com/browserless/mastra-cookbook)) is the TypeScript equivalent.
 
 ## Links
 
