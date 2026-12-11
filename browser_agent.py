@@ -2,17 +2,19 @@
 Browser agent (multi-turn) — Browserless × Agno
 
 Tier 2: multi-turn browserless_agent flow. The agent navigates → snapshots →
-clicks → re-snapshots → extracts. Each step is a separate tools/call request,
-so they must share the same MCP session and land on the same droplet.
+clicks → re-snapshots → extracts. Each step is a separate tools/call request.
 
-Agno's MCPTools is an async context manager. The single ClientSession opened
-inside `async with MCPTools(...)` is reused across all tool invocations, so
-multi-turn flows preserve browser state automatically. No workaround needed
-(unlike Python langchain-mcp-adapters or llama-index-tools-mcp, which open a
-fresh session per tool invocation by default).
+browserless_agent sessions are one-shot by default (Browserless MCP server
+v1.33.0+): the browser closes after each call. To keep one browser across
+calls, set `keepSessionAlive: true` on the FIRST call and pass the returned
+`sessionId` on every later call. Close the browser when you're done; kept
+sessions are otherwise reaped after 15 minutes idle.
+
+See https://docs.browserless.io/mcp/browser-agent#session-lifetime
 """
 import asyncio
 import os
+import re
 
 from agno.agent import Agent
 from agno.models.anthropic import Claude
@@ -26,6 +28,22 @@ logging.getLogger().addFilter(
     lambda r: "Failed to validate notification" not in r.getMessage()
 )
 
+SESSION_ID_RE = re.compile(r"sessionId:\s*(s:[0-9A-Za-z-]+)")
+
+
+def result_text(result) -> str:
+    return "\n".join(getattr(c, "text", "") for c in result.content)
+
+
+def session_id_from(result) -> str:
+    """Read the kept-alive browser's sessionId from a browserless_agent result."""
+    structured = getattr(result, "structuredContent", None) or {}
+    if isinstance(structured, dict) and structured.get("sessionId"):
+        return structured["sessionId"]
+    match = SESSION_ID_RE.search(result_text(result))
+    if not match:
+        raise SystemExit("No sessionId returned; was keepSessionAlive set?")
+    return match.group(1)
 
 
 async def main() -> None:
@@ -41,39 +59,62 @@ async def main() -> None:
         ),
     ) as mcp_tools:
         # --- direct multi-turn proof: state must survive across calls ---
-        await mcp_tools.session.call_tool(
+        # 1. Open the page and keep the browser alive for later calls.
+        first = await mcp_tools.session.call_tool(
             "browserless_agent",
-            arguments={"method": "goto", "params": {"url": "https://example.com"}},
+            arguments={
+                "rationale": "Opening the example page",
+                "keepSessionAlive": True,
+                "method": "goto",
+                "params": {"url": "https://example.com"},
+            },
         )
-        await mcp_tools.session.call_tool(
-            "browserless_agent", arguments={"method": "snapshot"}
-        )
-        result = await mcp_tools.session.call_tool(
+        session_id = session_id_from(first)
+
+        # 2. A separate call reads the same page because it passes sessionId.
+        second = await mcp_tools.session.call_tool(
             "browserless_agent",
-            arguments={"method": "text", "params": {"selector": "h1"}},
+            arguments={
+                "rationale": "Reading the page title",
+                "sessionId": session_id,
+                "method": "evaluate",
+                "params": {"content": "document.title"},
+            },
         )
-        print("multi-turn proof:", result.content[0].text)
-        if "Example Domain" not in result.content[0].text:
+        print("multi-turn proof:", result_text(second))
+        if "Example Domain" not in result_text(second):
             raise SystemExit("Session state was not preserved between calls")
 
-        # --- full agent loop with all 10 tools ---
+        # 3. Close the kept-alive browser so it frees its concurrency slot.
+        await mcp_tools.session.call_tool(
+            "browserless_agent",
+            arguments={
+                "rationale": "Closing the browser",
+                "sessionId": session_id,
+                "commands": [{"method": "close"}],
+            },
+        )
+
+        # --- full agent loop ---
         agent = Agent(
             model=Claude(id="claude-sonnet-4-6"),
             tools=[mcp_tools],
             instructions=(
                 "You drive a real browser via the browserless_agent tool. "
-                "Always snapshot the page before extracting elements so you "
-                "know what selectors are available. Use selector references "
-                "from the snapshot when calling text/click."
+                "Sessions are one-shot by default, so set keepSessionAlive to true "
+                "on your first browserless_agent call and pass the returned "
+                "sessionId on every later call. Always snapshot the page before "
+                "clicking or extracting, and use selector references from the "
+                "latest snapshot. When you are done, send a close command."
             ),
             markdown=True,
         )
 
         print("\n--- full agent run ---")
         await agent.aprint_response(
-            "Use browserless_agent to navigate to https://news.ycombinator.com, "
-            "click the first story link, and report the title and first paragraph "
-            "of that page.",
+            "Use browserless_agent to open https://example.com, click the "
+            "'Learn more' link, and report the title and first paragraph of "
+            "the page it opens.",
             stream=False,
         )
 
